@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   AudioLines,
@@ -70,7 +70,7 @@ const initialSources = [
   },
 ];
 
-const frequencyBars = [
+const fallbackFrequencyBars = [
   30, 45, 25, 62, 40, 76, 55, 34, 68, 48, 82, 52, 35, 70, 44, 58, 30,
   65, 48, 74, 38, 60, 42, 78, 50, 32, 68, 46, 57, 35, 72, 43, 63, 28,
   56, 39, 75, 47, 64, 34, 70, 45, 58, 31, 67, 49, 78, 42, 61, 36, 73,
@@ -83,6 +83,7 @@ function DownloadIcon({ size = 15 }) {
 
 function App() {
   const canvasRef = useRef(null);
+  const audioRef = useRef(null);
 
   const [sources, setSources] = useState(initialSources);
   const [selectedSourceId, setSelectedSourceId] = useState(1);
@@ -91,9 +92,210 @@ function App() {
   const [isDragging, setIsDragging] = useState(false);
   const [propertyMessage, setPropertyMessage] = useState("");
   const [audioInputKey, setAudioInputKey] = useState(0);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [isMuted, setIsMuted] = useState(false);
+  const [frequencyBars, setFrequencyBars] = useState(fallbackFrequencyBars);
+  const audioContextRef = useRef(null);
+  const analyserRef = useRef(null);
+  const sourceNodeRef = useRef(null);
+  const animationFrameRef = useRef(null);
 
   const selectedSource =
     sources.find((source) => source.id === selectedSourceId) || sources[0];
+
+  const formatTime = (time) => {
+    if (!Number.isFinite(time)) {
+      return "00:00";
+    }
+
+    const minutes = Math.floor(time / 60);
+    const seconds = Math.floor(time % 60);
+    return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  };
+
+  useEffect(() => {
+    const audio = audioRef.current;
+
+    if (!audio) {
+      return;
+    }
+
+    audio.pause();
+    audio.currentTime = 0;
+    setCurrentTime(0);
+    setDuration(0);
+    setFrequencyBars(fallbackFrequencyBars);
+    setIsPlaying(false);
+
+    if (selectedSource?.fileUrl) {
+      audio.src = selectedSource.fileUrl;
+      audio.load();
+      audio.volume = selectedSource.volume / 100;
+      audio.muted = isMuted;
+    } else {
+      audio.removeAttribute("src");
+      audio.load();
+    }
+  }, [selectedSourceId]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.volume = (selectedSource?.volume || 0) / 100;
+      audioRef.current.muted = isMuted;
+    }
+  }, [selectedSource?.volume, isMuted]);
+
+  const setupAudioAnalyser = () => {
+    const audio = audioRef.current;
+
+    if (!audio) {
+      return null;
+    }
+
+    if (!audioContextRef.current) {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      audioContextRef.current = new AudioContext();
+    }
+
+    const audioContext = audioContextRef.current;
+
+    if (!analyserRef.current) {
+      analyserRef.current = audioContext.createAnalyser();
+      analyserRef.current.fftSize = 128;
+      analyserRef.current.smoothingTimeConstant = 0.78;
+      sourceNodeRef.current = audioContext.createMediaElementSource(audio);
+      sourceNodeRef.current.connect(analyserRef.current);
+      analyserRef.current.connect(audioContext.destination);
+    }
+
+    if (audioContext.state === "suspended") {
+      audioContext.resume();
+    }
+
+    return analyserRef.current;
+  };
+
+  useEffect(() => {
+    if (!isPlaying) {
+      if (animationFrameRef.current) {
+        cancelAnimationFrame(animationFrameRef.current);
+        animationFrameRef.current = null;
+      }
+      return undefined;
+    }
+
+    const analyser = analyserRef.current;
+
+    if (!analyser) {
+      return undefined;
+    }
+
+    const dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+    const animateFrequencyBars = () => {
+      analyser.getByteFrequencyData(dataArray);
+
+      const nextBars = Array.from(dataArray).map((value) =>
+        Math.max(8, Math.min(100, Math.round((value / 255) * 100))),
+      );
+
+      setFrequencyBars(nextBars);
+      animationFrameRef.current = requestAnimationFrame(animateFrequencyBars);
+    };
+
+    animateFrequencyBars();
+
+    return () => {
+      if (animationFrameRef.current) {
+        cancelAnimationFrame(animationFrameRef.current);
+        animationFrameRef.current = null;
+      }
+    };
+  }, [isPlaying]);
+
+  useEffect(() => {
+    return () => {
+      if (animationFrameRef.current) {
+        cancelAnimationFrame(animationFrameRef.current);
+      }
+
+      if (audioContextRef.current) {
+        audioContextRef.current.close();
+      }
+    };
+  }, []);
+
+  const handlePlayPause = async () => {
+    const audio = audioRef.current;
+
+    if (!selectedSource?.fileUrl) {
+      setPropertyMessage("Upload an audio file to play this source.");
+      return;
+    }
+
+    if (!audio) {
+      return;
+    }
+
+    try {
+      setupAudioAnalyser();
+
+      if (audio.paused) {
+        await audio.play();
+        setIsPlaying(true);
+        setPropertyMessage("");
+      } else {
+        audio.pause();
+        setIsPlaying(false);
+      }
+    } catch {
+      setPropertyMessage("The audio could not be played. Please try another file.");
+      setIsPlaying(false);
+    }
+  };
+
+  const handleRestart = () => {
+    const audio = audioRef.current;
+
+    if (!selectedSource?.fileUrl) {
+      setPropertyMessage("Upload an audio file to restart this source.");
+      return;
+    }
+
+    if (!audio) {
+      return;
+    }
+
+    audio.currentTime = 0;
+    setCurrentTime(0);
+    setPropertyMessage("");
+  };
+
+  const handleToggleMute = () => {
+    setIsMuted((currentMuted) => !currentMuted);
+  };
+
+  const handleLoadedMetadata = () => {
+    if (audioRef.current) {
+      setDuration(audioRef.current.duration || 0);
+    }
+  };
+
+  const handleTimeUpdate = () => {
+    if (audioRef.current) {
+      setCurrentTime(audioRef.current.currentTime || 0);
+    }
+  };
+
+  const handleAudioEnded = () => {
+    if (audioRef.current) {
+      audioRef.current.currentTime = 0;
+    }
+
+    setIsPlaying(false);
+    setCurrentTime(0);
+  };
 
   const updateSourcePosition = (sourceId, clientX, clientY) => {
     const canvas = canvasRef.current;
@@ -298,6 +500,14 @@ function App() {
 
   return (
     <div className="app-shell">
+      <audio
+        ref={audioRef}
+        onLoadedMetadata={handleLoadedMetadata}
+        onTimeUpdate={handleTimeUpdate}
+        onEnded={handleAudioEnded}
+        onPause={() => setIsPlaying(false)}
+        onPlay={() => setIsPlaying(true)}
+      />
       <aside className="sidebar">
         <div className="brand-block">
           <div className="brand-mark">
@@ -474,6 +684,8 @@ function App() {
         </section>
 
         <section className="workspace-grid">
+          <div className="workspace-left-column">
+
           <div className="panel spatial-panel">
             <div className="panel-header">
               <div className="panel-heading">
@@ -606,6 +818,130 @@ function App() {
                 Live positioning
               </span>
             </div>
+          </div>
+
+
+        <section className="bottom-panel">
+                    <div className="visualizer-section">
+                      <div className="visualizer-header">
+                        <div className="visualizer-heading">
+                          <div className="visualizer-icon">
+                            <AudioLines size={15} />
+                          </div>
+          
+                          <div>
+                            <h3 className="visualizer-title">
+                              Real-time frequency response
+                            </h3>
+          
+                            <p className="visualizer-subtitle">
+                              Live audio analysis across the stereo field
+                            </p>
+                          </div>
+                        </div>
+          
+                        <div className="visualizer-meta">
+                          <div className="visualizer-meta-item">
+                            <span className="status-dot" />
+                            <strong>Live</strong>
+                          </div>
+          
+                          <div className="visualizer-meta-item">
+                            Sample rate <strong>48 kHz</strong>
+                          </div>
+          
+                          <div className="visualizer-meta-item">
+                            Buffer <strong>256</strong>
+                          </div>
+                        </div>
+                      </div>
+          
+                      <div className={`frequency-visualizer ${isPlaying ? "is-playing" : ""}`}>
+                        {frequencyBars.map((height, index) => (
+                          <span
+                            key={index}
+                            className="frequency-bar"
+                            style={{
+                              "--bar-height": `${height}%`,
+                            }}
+                          />
+                        ))}
+                      </div>
+          
+                      <div className="frequency-labels">
+                        <span>20 Hz</span>
+                        <span>100 Hz</span>
+                        <span>1 kHz</span>
+                        <span>5 kHz</span>
+                        <span>10 kHz</span>
+                        <span>20 kHz</span>
+                      </div>
+                    </div>
+          
+                    <div className="transport-bar">
+                      <div className="transport-left">
+                        <div className="transport-controls">
+                          <button
+                            className="transport-button"
+                            onClick={handleRestart}
+                            title="Restart audio"
+                          >
+                            <RotateCcw size={14} />
+                          </button>
+          
+                          <button
+                            className="transport-button play"
+                            onClick={handlePlayPause}
+                            title={isPlaying ? "Pause audio" : "Play audio"}
+                          >
+                            {isPlaying ? <Pause size={15} /> : <Play size={15} />}
+                          </button>
+          
+                          <button
+                            className={`transport-button ${isMuted ? "muted" : ""}`}
+                            onClick={handleToggleMute}
+                            title={isMuted ? "Unmute audio" : "Mute audio"}
+                          >
+                            <Volume2 size={14} />
+                          </button>
+                        </div>
+          
+                        <div className="transport-divider" />
+          
+                        <div className="transport-progress-wrapper">
+                          <input
+                            className="transport-progress-slider"
+                            type="range"
+                            min="0"
+                            max={duration || 0}
+                            step="0.1"
+                            value={Math.min(currentTime, duration || 0)}
+                            onChange={(event) => {
+                              const nextTime = Number(event.target.value);
+                              if (audioRef.current && selectedSource?.fileUrl) {
+                                audioRef.current.currentTime = nextTime;
+                                setCurrentTime(nextTime);
+                              }
+                            }}
+                            disabled={!selectedSource?.fileUrl || !duration}
+                            aria-label="Audio progress"
+                          />
+                          <span className="transport-time">
+                            {formatTime(currentTime)} / {formatTime(duration)}
+                          </span>
+                        </div>
+                      </div>
+          
+                      <div className="transport-right">
+                        <span className="transport-label">Output</span>
+                        <span className="transport-value">Headphones</span>
+          
+                        <button className="icon-button">
+                          <Menu size={15} />
+                        </button>
+                      </div>
+                    </div>
+                  </section>
           </div>
 
           <div className="panel properties-panel">
@@ -813,106 +1149,7 @@ function App() {
               </div>
             )}
           </div>
-        </section>
 
-        <section className="bottom-panel">
-          <div className="visualizer-section">
-            <div className="visualizer-header">
-              <div className="visualizer-heading">
-                <div className="visualizer-icon">
-                  <AudioLines size={15} />
-                </div>
-
-                <div>
-                  <h3 className="visualizer-title">
-                    Real-time frequency response
-                  </h3>
-
-                  <p className="visualizer-subtitle">
-                    Live audio analysis across the stereo field
-                  </p>
-                </div>
-              </div>
-
-              <div className="visualizer-meta">
-                <div className="visualizer-meta-item">
-                  <span className="status-dot" />
-                  <strong>Live</strong>
-                </div>
-
-                <div className="visualizer-meta-item">
-                  Sample rate <strong>48 kHz</strong>
-                </div>
-
-                <div className="visualizer-meta-item">
-                  Buffer <strong>256</strong>
-                </div>
-              </div>
-            </div>
-
-            <div className="frequency-visualizer">
-              {frequencyBars.map((height, index) => (
-                <span
-                  key={index}
-                  className="frequency-bar"
-                  style={{
-                    "--bar-height": `${height}%`,
-                  }}
-                />
-              ))}
-            </div>
-
-            <div className="frequency-labels">
-              <span>20 Hz</span>
-              <span>100 Hz</span>
-              <span>1 kHz</span>
-              <span>5 kHz</span>
-              <span>10 kHz</span>
-              <span>20 kHz</span>
-            </div>
-          </div>
-
-          <div className="transport-bar">
-            <div className="transport-left">
-              <div className="transport-controls">
-                <button className="transport-button">
-                  <RotateCcw size={14} />
-                </button>
-
-                <button
-                  className="transport-button play"
-                  onClick={() =>
-                    setIsPlaying((current) => !current)
-                  }
-                >
-                  {isPlaying ? (
-                    <Pause size={15} />
-                  ) : (
-                    <Play size={15} />
-                  )}
-                </button>
-
-                <button className="transport-button">
-                  <Volume2 size={14} />
-                </button>
-              </div>
-
-              <div className="transport-divider" />
-
-              <span className="transport-time">
-                {isPlaying ? "00:12" : "00:00"} / 04:32
-              </span>
-            </div>
-
-            <div className="transport-right">
-              <span className="transport-label">Output</span>
-              <span className="transport-value">Headphones</span>
-
-              <button className="icon-button">
-                <Menu size={15} />
-              </button>
-            </div>
-          </div>
         </section>
       </main>
     </div>
