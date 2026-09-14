@@ -90,6 +90,7 @@ function App() {
   const [zoom, setZoom] = useState(100);
   const [isDragging, setIsDragging] = useState(false);
   const [propertyMessage, setPropertyMessage] = useState("");
+  const [audioInputKey, setAudioInputKey] = useState(0);
 
   const selectedSource =
     sources.find((source) => source.id === selectedSourceId) || sources[0];
@@ -177,6 +178,39 @@ function App() {
 
   const resetView = () => {
     setZoom(100);
+  };
+
+  const handleUploadAudio = (event) => {
+    const file = event.target.files?.[0];
+
+    if (!file) {
+      return;
+    }
+
+    const nextId =
+      sources.length > 0
+        ? Math.max(...sources.map((source) => source.id)) + 1
+        : 1;
+
+    const newSource = {
+      id: nextId,
+      name: file.name.replace(/\.[^/.]+$/, ""),
+      type: "Uploaded Audio",
+      icon: AudioLines,
+      x: 50,
+      y: 50,
+      z: 0,
+      volume: 70,
+      distance: 50,
+      color: "cyan",
+      file,
+      fileUrl: URL.createObjectURL(file),
+    };
+
+    setSources((currentSources) => [...currentSources, newSource]);
+    setSelectedSourceId(nextId);
+    setPropertyMessage(`Uploaded “${file.name}” successfully.`);
+    setAudioInputKey((currentKey) => currentKey + 1);
   };
 
   const handleCreateSource = () => {
@@ -334,10 +368,18 @@ function App() {
             })}
           </div>
 
-          <button className="upload-button">
+          <label className="upload-button" htmlFor="audio-upload-input">
             <Upload size={14} />
             Upload audio
-          </button>
+          </label>
+          <input
+            key={audioInputKey}
+            id="audio-upload-input"
+            type="file"
+            accept="audio/*"
+            onChange={handleUploadAudio}
+            style={{ display: "none" }}
+          />
         </section>
 
         <div className="storage-card">
