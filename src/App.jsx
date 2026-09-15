@@ -14,6 +14,7 @@ import {
   Menu,
   MoreHorizontal,
   Pause,
+  Pencil,
   Play,
   Plus,
   RotateCcw,
@@ -95,6 +96,8 @@ function App() {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState(initialSources[0].name);
   const [frequencyBars, setFrequencyBars] = useState(fallbackFrequencyBars);
   const audioContextRef = useRef(null);
   const analyserRef = useRef(null);
@@ -127,6 +130,8 @@ function App() {
     setDuration(0);
     setFrequencyBars(fallbackFrequencyBars);
     setIsPlaying(false);
+    setIsEditingName(false);
+    setNameDraft(selectedSource?.name || "");
 
     if (selectedSource?.fileUrl) {
       audio.src = selectedSource.fileUrl;
@@ -481,6 +486,37 @@ function App() {
 
   const handleApplySource = () => {
     setPropertyMessage("Source settings applied successfully.");
+  };
+
+  const handleStartRename = () => {
+    setNameDraft(selectedSource?.name || "");
+    setIsEditingName(true);
+    setPropertyMessage("");
+  };
+
+  const handleCancelRename = () => {
+    setNameDraft(selectedSource?.name || "");
+    setIsEditingName(false);
+  };
+
+  const handleRenameSource = () => {
+    const trimmedName = nameDraft.trim();
+
+    if (!trimmedName) {
+      setPropertyMessage("Source name cannot be empty.");
+      return;
+    }
+
+    setSources((currentSources) =>
+      currentSources.map((source) =>
+        source.id === selectedSourceId
+          ? { ...source, name: trimmedName }
+          : source,
+      ),
+    );
+
+    setIsEditingName(false);
+    setPropertyMessage("Source name updated successfully.");
   };
 
   const handleDeleteSource = () => {
@@ -970,6 +1006,66 @@ function App() {
               <p className="property-status-value">
                 {selectedSource.name}
               </p>
+            </div>
+
+            <div className="source-name-editor">
+              <div className="property-group-header">
+                <p className="property-label">Source name</p>
+                {!isEditingName && (
+                  <button
+                    className="rename-inline-button"
+                    onClick={handleStartRename}
+                    type="button"
+                  >
+                    <Pencil size={12} />
+                    Rename
+                  </button>
+                )}
+              </div>
+
+              {isEditingName ? (
+                <div className="rename-editor-row">
+                  <input
+                    className="source-name-input"
+                    value={nameDraft}
+                    onChange={(event) => setNameDraft(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        handleRenameSource();
+                      }
+
+                      if (event.key === "Escape") {
+                        handleCancelRename();
+                      }
+                    }}
+                    autoFocus
+                    maxLength={60}
+                  />
+
+                  <button
+                    className="rename-save-button"
+                    onClick={handleRenameSource}
+                    type="button"
+                  >
+                    Save
+                  </button>
+
+                  <button
+                    className="rename-cancel-button"
+                    onClick={handleCancelRename}
+                    type="button"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <div className="source-name-preview">
+                  <span>{selectedSource.name}</span>
+                  <span className="source-name-preview-type">
+                    {selectedSource.type}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="property-group">
